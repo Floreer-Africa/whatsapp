@@ -89,9 +89,9 @@ export interface WhatsAppMessage {
   /** body text, or the caption of a media message */
   message?: string;
   status?: WhatsAppStatus;
-  /** recipient's WhatsApp Profile; empty on incoming messages */
+  /** the contact's WA Profile: who an outgoing message went to, who an incoming one came from */
   to?: string;
-  /** sender's phone number; empty on outgoing messages */
+  /** an incoming message's business number id, not the writer; empty on outgoing messages */
   from?: string;
   mime_type?: string;
   media_url?: string;
@@ -117,6 +117,10 @@ export interface WhatsAppMessage {
   flow_cta?: string;
 
   // —— server-derived ——
+  /** incoming only: the name the writer ({@link to}) set in WhatsApp; "" when WhatsApp sent none */
+  sender_name?: string;
+  /** incoming only: the writer's phone number, E.164 */
+  sender_phone?: string;
   reactions?: WhatsAppReaction[];
   /** `File.file_name` for `media_url`; falls back to the URL basename when absent */
   file_name?: string;
@@ -201,9 +205,13 @@ export interface ReactPayload {
  * Messages run flat in send order; the only structure imposed is a rule between calendar days.
  *
  * Emits: `reply` ({@link WhatsAppMessage} — hand it to `setReplyTo`), `react` ({@link ReactPayload}).
- * Slots: `avatar` (`{ message }`) — renders nothing, and reserves no width, unless supplied.
- * `actions` (`{ message, windowOpen }`) — host buttons beside the built-in ones.
+ * Slots: `avatar` (`{ message, startsRun }`) — renders nothing, and reserves no width, unless
+ * supplied. `sender` (`{ message, label }`) — the writer's name over the first incoming Message
+ * of each run; plain `label` unless supplied. `actions` (`{ message, windowOpen }`) — host
+ * buttons beside the built-in ones.
  */
+export type MessageBubbleVariant = "subtle" | "tinted";
+
 export interface MessageListProps {
   /** oldest first, as {@link MessagesController.messages} holds them */
   messages: WhatsAppMessage[];
@@ -216,14 +224,33 @@ export interface MessageListProps {
   error?: unknown;
   /** applied to every message row, for a host that needs to find rows in the DOM */
   rowClass?: string;
+  /**
+   * default "tinted": outgoing bubbles in green, the time and ticks inside the bubble (under
+   * it when the message has buttons), and consecutive bubbles from one side drawn close
+   * together. "subtle": gray bodies, the time and ticks under each bubble.
+   */
+  variant?: MessageBubbleVariant;
   /** default true; false drops each bubble's reply button, for a thread the host won't answer */
   canReply?: boolean;
   /** default true; pass `serviceWindow?.status === "open"`. False drops reply and react
    *  (Meta error 131047), not the `actions` slot */
   windowOpen?: boolean;
+  /**
+   * default false. True draws a phone's message menu: a long press on a bubble opens a
+   * bottom sheet (react, reply, copy), and the hover buttons and right-click menu are off.
+   * False: hover buttons, and right-click opens the same actions as a menu.
+   */
+  phone?: boolean;
+
+  /**
+   * The host's name for the writer of an incoming message, such as the contact whose number
+   * wrote. Return "" to fall back to `sender_name`, then `sender_phone`, then `senderName`.
+   * Names the run of messages it starts and any reply that quotes it.
+   */
+  getSenderName?: (message: WhatsAppMessage) => string;
 
   // — chrome (English defaults; override to translate) —
-  /** default "Contact" — the other participant, named on every incoming bubble */
+  /** default "Contact" — an incoming message's writer when nothing names them */
   senderName?: string;
   /** default "You" */
   youLabel?: string;
@@ -237,6 +264,14 @@ export interface MessageListProps {
   failedMessageLabel?: string;
   /** default "React" — accessible name of the reaction trigger */
   reactLabel?: string;
+  /** default "Copy" — the menu item that copies a message's text */
+  copyLabel?: string;
+  /** default "Copied" — toast after Copy */
+  copiedLabel?: string;
+  /** default "Couldn't copy. Select the text and copy it instead." */
+  copyFailedLabel?: string;
+  /** default "Message actions" — accessible name of the phone's message sheet */
+  messageActionsLabel?: string;
   /** default "No messages yet" */
   emptyLabel?: string;
   /** default "Messages sent to and from this contact will appear here." — pass "" to omit */
@@ -274,6 +309,8 @@ export interface MessageListProps {
  */
 export interface MessageBubbleProps {
   message: WhatsAppMessage;
+  /** default "tinted"; see {@link MessageListProps.variant} */
+  variant?: MessageBubbleVariant;
   /** default "Contact" — used for anything `Incoming`; `youLabel` covers `Outgoing` */
   senderName?: string;
   /** default "You" */
@@ -543,8 +580,10 @@ export interface TemplatesController {
 export interface MessageInputProps {
   /** default "Type your message here..." */
   placeholder?: string;
-  /** default "Contact" — names an incoming message in the reply preview */
+  /** default "Contact" — names an incoming message in the reply preview when nothing else does */
   senderName?: string;
+  /** The host's name for an incoming message's writer, as on `MessageList`; names the reply preview. */
+  getSenderName?: (message: WhatsAppMessage) => string;
   /** default "You" */
   youLabel?: string;
   /** default "Upload Document" */

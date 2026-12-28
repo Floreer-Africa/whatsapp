@@ -66,6 +66,10 @@ def get_messages(references: str) -> list[dict]:
 
 	`references` is a client-supplied JSON list of `[doctype, docname]` pairs, so every
 	pair is checked for existence and read permission first.
+
+	Each incoming message also names its writer, from the WA Profile in `to`:
+	`sender_name` (the name the contact set in WhatsApp, "" when WhatsApp sent none) and
+	`sender_phone`. Outgoing messages have neither key.
 	"""
 	run_access_guards()
 
@@ -94,7 +98,9 @@ def get_messages(references: str) -> list[dict]:
 			fields=MESSAGE_FIELDS,
 			order_by="creation asc, name asc",
 		):
-			if message["name"] not in by_name and _can_read_filing(message, readable):
+			if message["name"] not in by_name and can_read_filing(
+				(message.get("reference_doctype"), message.get("reference_docname")), readable
+			):
 				by_name[message["name"]] = message
 
 	messages = list(by_name.values())
@@ -106,6 +112,7 @@ def get_messages(references: str) -> list[dict]:
 	_describe_flows(messages)
 	_resolve_replies(messages)
 	_attach_file_details(messages)
+	_attach_senders(messages)
 
 	return messages
 
@@ -290,9 +297,10 @@ def send_flow(
 
 @frappe.whitelist()
 def get_conversation(reference_doctype: str, reference_docname: str, to: str) -> dict:
-	"""Which account a send from this record to `to` goes out on.
+	"""Which account a send from this record to `to` goes out on. `to` is a phone number or,
+	as `send_message` takes it, a WA Profile name.
 
-	`{"account": name}` when a linked conversation or the only serving account decides it.
+	`{"account": name}` when the given or a linked conversation or the only serving account decides it.
 	Otherwise `{"account": None, "accounts": [...], "default": name or None, "can_set_default": bool}`:
 	the app's default is a preselection the user can still change.
 	"""
@@ -306,6 +314,8 @@ def get_conversation(reference_doctype: str, reference_docname: str, to: str) ->
 		order_by="creation asc",
 	)
 	names = [account.name for account in accounts]
+	if to and (given := frappe.db.get_value("WA Profile", to, "whatsapp_account")) in names:
+		return {"account": given}
 	if profile := _linked_conversation(to, reference_doctype, reference_docname, names):
 		return {"account": frappe.db.get_value("WA Profile", profile, "whatsapp_account")}
 	if len(accounts) == 1:
@@ -342,13 +352,14 @@ def _validate_references(references: str) -> list[tuple[str, str]]:
 	return list(dict.fromkeys(pairs))
 
 
-def _can_read_filing(message: dict, readable: dict) -> bool:
-	"""True unless the message is filed under a document the user cannot read.
+def can_read_filing(filing: tuple[str | None, str | None], readable: dict) -> bool:
+	"""True unless a message's filing, its (reference_doctype, reference_docname), is a document
+	the user cannot read.
 
 	A number's conversation can be linked to several records, so a record the user can read
-	must not show what was filed under one they cannot. `readable` caches each answer.
+	must not show what was filed under one they cannot. `readable` caches each answer. Public so
+	that an app counting a record's messages counts what `get_messages` shows.
 	"""
-	filing = (message.get("reference_doctype"), message.get("reference_docname"))
 	if not all(filing):
 		return True
 	if filing not in readable:
@@ -542,6 +553,29 @@ def _attach_file_details(messages: list[dict]) -> None:
 		if file_info:
 			message["file_name"] = file_info.file_name
 			message["file_size"] = file_info.file_size
+
+
+def _attach_senders(messages: list[dict]) -> None:
+	"""Name the WA Profile that wrote each incoming message, in one batched query."""
+	incoming = [m for m in messages if m["direction"] == "Incoming" and m.get("to")]
+	if not incoming:
+		return
+
+	# reads past WA Profile permissions on purpose: the caller may already read these
+	# messages, and a writer's name and number are part of reading who sent them
+	profiles = frappe.get_all(
+		"WA Profile",
+		filters={"name": ["in", list({m["to"] for m in incoming})]},
+		fields=["name", "profile_name", "phone_number"],
+	)
+	by_name = {p.name: p for p in profiles}
+
+	for message in incoming:
+		if profile := by_name.get(message["to"]):
+			# a profile created without a WhatsApp name holds the number as its name
+			has_name = profile.profile_name and profile.profile_name != profile.phone_number
+			message["sender_name"] = profile.profile_name if has_name else ""
+			message["sender_phone"] = profile.phone_number or ""
 
 
 def _get_permitted_message(name: str) -> Document:
