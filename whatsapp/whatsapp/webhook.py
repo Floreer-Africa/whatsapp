@@ -29,7 +29,7 @@ MESSAGE_FIELDS = frozenset({"messages", "message_template_status_update"})
 
 
 # nosemgrep: guest-whitelisted-method
-@frappe.whitelist(allow_guest=True, methods=["GET", "POST"], **NOT_RATE_LIMITED)
+@frappe.whitelist(allow_guest=True, methods=["GET", "POST"], **NOT_RATE_LIMITED, rate_limit=None)
 def handler():
 	"""Dispatch Meta webhook requests: GET verifies, POST delivers events."""
 	if frappe.request.method == "GET":
