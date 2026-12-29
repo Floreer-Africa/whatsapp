@@ -6,7 +6,7 @@ from datetime import date, datetime
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import getdate
+from frappe.utils import getdate, now_datetime
 
 from whatsapp.whatsapp.doctype.wa_message.wa_message import WAMessage
 from whatsapp.whatsapp.flows.flow_json_fixtures import CUSTOMER_PROFILE, DEAL_FEEDBACK, LEAD_QUALIFICATION
@@ -169,6 +169,7 @@ class IntegrationTestResponseActions(FlowResponseCase):
 
 	def test_values_are_converted_to_the_target_field_type(self):
 		role_profiles = [self.role_profile(), self.role_profile()]
+		since = self.error_log_start()
 		answers = {
 			"name": f"_Test Flow Coin {frappe.generate_hash(length=6)}",
 			"address": {"city": "Pune", "zip": "7"},
@@ -220,8 +221,7 @@ class IntegrationTestResponseActions(FlowResponseCase):
 		self.assertEqual(
 			frappe.db.get_value("Currency", answers["name"], "smallest_currency_fraction_value"), 0.25
 		)
-		error_log = frappe.get_last_doc("Error Log")
-		self.assertEqual(json.loads(error_log.error), answers)
+		self.assertIn(answers, self.written_errors(since))
 		warnings = " ".join(self.message_logs(response, "Warning"))
 		self.assertIn("login_after", warnings)
 		self.assertIn("user_image", warnings)
@@ -233,14 +233,17 @@ class IntegrationTestResponseActions(FlowResponseCase):
 		self.assertIn("desk_theme", " ".join(self.message_logs(response, "Warning")))
 
 	def test_the_whole_response_leaves_out_sensitive_answers(self):
+		since = self.error_log_start()
 		self.complete(
 			[create_document("Error Log", ("whole_response", "error"))],
 			flow_json=LEAD_QUALIFICATION,
 			answers=LEAD_ANSWERS,
 		)
 
-		written = json.loads(frappe.get_last_doc("Error Log").error)
-		self.assertEqual(written, {k: v for k, v in LEAD_ANSWERS.items() if k not in ("budget", "passcode")})
+		self.assertIn(
+			{k: v for k, v in LEAD_ANSWERS.items() if k not in ("budget", "passcode")},
+			self.written_errors(since),
+		)
 
 	def complete(self, actions: list[dict], flow_json: dict = DEAL_FEEDBACK, answers: dict = RATING):
 		flow = self.make_flow(flow_json=flow_json)
@@ -256,6 +259,24 @@ class IntegrationTestResponseActions(FlowResponseCase):
 			doctype="Role Profile", role_profile=f"_Test Flow RP {frappe.generate_hash(length=6)}"
 		).insert()
 		return profile.name
+
+	def error_log_start(self):
+		return now_datetime()
+
+	def written_errors(self, since) -> list:
+		"""The JSON bodies of the Error Logs written since ``since``.
+
+		Not the newest Error Log: the hermetic run shards tests across processes
+		on one site, so another process's log can be the newest
+		(PR-Foundry/framework#480). Logs that are not JSON are someone else's.
+		"""
+		written = []
+		for error in frappe.get_all("Error Log", filters={"creation": [">=", since]}, pluck="error"):
+			try:
+				written.append(json.loads(error))
+			except TypeError, ValueError:
+				continue
+		return written
 
 	def message_logs(self, response, level: str) -> list[str]:
 		return frappe.get_all(
