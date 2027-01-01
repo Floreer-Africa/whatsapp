@@ -4,12 +4,15 @@ export { default as MessageInput } from "./MessageInput.vue";
 export { default as TemplateContent } from "./TemplateContent.vue";
 export { default as TemplateButtons } from "./TemplateButtons.vue";
 export { default as FlowAnswers } from "./FlowAnswers.vue";
+export { default as AccountChooser } from "./AccountChooser.vue";
 export { useMessages } from "./useMessages";
 export { useTemplates } from "./useTemplates";
 export type {
+  AccountChooserProps,
   FlowAnswersProps,
   MediaFile,
   MessageBubbleProps,
+  MessageBubbleVariant,
   MessageInputProps,
   MessageListProps,
   MessageReference,
@@ -23,6 +26,7 @@ export type {
   UseMessagesOptions,
   UseTemplatesOptions,
   WhatsAppContentType,
+  WhatsAppAccountOption,
   WhatsAppDirection,
   WhatsAppFlowAnswer,
   WhatsAppFlowStatus,
