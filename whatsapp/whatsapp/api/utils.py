@@ -1,3 +1,4 @@
+import inspect
 import json
 import re
 from typing import TypedDict, cast
@@ -6,6 +7,11 @@ import frappe
 
 from whatsapp.whatsapp.api.meta_errors import describe_meta_error
 from whatsapp.whatsapp.flows.template_button import flow_button_payload, flow_button_row
+
+# Frappe before v16.66.0 has no rate_limit argument
+NOT_RATE_LIMITED = (
+	{"rate_limit": None} if "rate_limit" in inspect.signature(frappe.whitelist).parameters else {}
+)
 
 MIME_CONTENT_TYPE_MAP = {
 	"image/": "image",
@@ -84,8 +90,8 @@ def run_access_guards() -> None:
 
 def get_managed_doctypes() -> list[str]:
 	"""Append-to doctypes a host app creates records for itself, from its
-	`whatsapp_managed_doctypes` hook. Their append action rows are the host's opt-in switch,
-	so this app neither runs them nor lists them in the account form's table."""
+	`whatsapp_managed_doctypes` hook. An account appending to one is the host's opt-in
+	switch, so this app does not run it."""
 	return frappe.get_hooks("whatsapp_managed_doctypes")
 
 

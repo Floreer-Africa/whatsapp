@@ -157,6 +157,14 @@ land on it as fall-through attrs and be stamped into the DOM. Its actions are **
 `@reply` to `setReplyTo` so a message picked in the list becomes the reply the input quotes,
 and `@react` to `react()`.
 
+Each bubble has a **message menu** with the same actions as its hover buttons, plus Copy:
+right-click opens it as a menu (React is a submenu of the six emojis, the agent's own one
+marked; picking it again removes it). The browser's own menu stays on selected text, links
+and media. Pass `phone` on a phone: the hover buttons and the right-click menu are off, and a
+long press on a bubble opens a bottom sheet with the emoji row, Reply and Copy. Copy takes the
+text the bubble shows (a template's rendered body, a text, or a caption) and toasts
+`copiedLabel`.
+
 If the host can run on a site where the WhatsApp app is not installed or not set up, pass
 `enabled` (a ref or getter). While it is false, `useMessages()` fetches nothing and joins no
 realtime room, so the host does not get an "App whatsapp is not installed" error.
@@ -229,14 +237,17 @@ The screen to draw is `homeScreen()` in `Settings/homeScreen.ts`.
 - **`actionsTarget`**: a selector the active tab's primary button (New, Save) teleports to,
   such as a phone action bar. The setup screen's New goes there too, and is then not drawn on
   the screen.
-- **`showAppendActions`**: `false` hides the account's Append Actions table, for a host that
-  manages its own rows.
+- **`app`**: the host's app, such as `"crm"`. Every tab then shows only the accounts that app
+  owns, their templates and their Flows, and a new account belongs to the app without asking.
+  Without it, the panel shows every account and the account form asks which app uses it.
+- **`showAppendActions`**: `false` hides the account's Append action section, for a host that
+  chooses `append_to` itself.
 - **`#header="{ title, dirty }"`**: replaces the panel's title and description on the tabs
   screen, for a host that draws its own heading. The primary button stays beside it. The default
   is a `text-md-semibold` title with a Not Saved badge while `dirty`, over a `text-p-sm`
   description.
 - **`#account-settings="{ doc, controller }"`**: more settings right under the account form's
-  Settings section; `controller` is the page's `useAccount()`, for `useAppendToggle`. The slot
+  Settings section; `controller` is the page's `useAccount()`. The slot
   has no margin or gap of its own, so the host spaces its content (`mt-4` matches the form's
   fields).
 - **`created(kind, name)`**: a template or an account was created.
@@ -252,13 +263,14 @@ New, Sync, Delete or Save. Strings go through the host's global `__`.
 language, account, reference DocType, created on, created by) and Sync. The filters run on the
 server. Sync pulls each active account's templates from Meta.
 
-**Accounts** are listed with their Phone ID and an Enabled switch on each row. The switch saves
+**Accounts** are listed with their profile photo (or initial) and number from Meta, and an
+Enabled switch on each row. The switch saves
 at once: turning an account on needs no confirmation, turning it off asks first and lists what
 stops. If the save fails the switch goes back and a toast says why. A reader sees the switch but
-cannot change it. With more than one account, the default one has a gray Default badge.
-Deleting the default account is refused while others remain. An account that messages,
-contacts, templates or logs still link to cannot be deleted, so the panel lists what links to it
-and offers to disable it instead.
+cannot change it. "Set as default" makes a number its app's default for first messages; a
+conversation always stays on the number it started from. An account that messages,
+contacts or templates still link to cannot be deleted, so the panel lists what links to it
+and offers to disable it instead. Logs do not block a delete; they keep the account's name.
 
 **Account page**: Save stays in the header, inactive until something changes, with an Enabled
 switch to its left. On the page the switch is a field like any other: it makes the page unsaved
@@ -267,11 +279,14 @@ starts enabled. The ⋯ menu has Check subscription. Meta sends an account's eve
 app is subscribed to its WhatsApp Business Account (WABA), so the menu also shows Unsubscribe
 from Meta, but only once Meta says the app is subscribed. The panel asks Meta about that in the
 background when the account opens; the menu shows a spinner only for a check or an unsubscribe
-the user started. An account without a Business ID has no menu. A save that creates the account
-or changes its Business ID, App ID or access token subscribes the app if it is not subscribed,
+the user started. An account without a Messaging ID has no menu. A save that creates the account
+or changes its Messaging ID, App ID or access token subscribes the app if it is not subscribed,
 and a toast says so or says why Meta refused. Any other save leaves the subscription as it is,
 so an unsubscribed account stays unsubscribed. Unsubscribing stops webhooks for every account on
 the same WABA, and the confirmation names them.
+
+**Flows** belong to one account's business. The tab shows the first account's Flows, with an
+Account select above the list when there are several.
 
 **Opening and saving a page.** The header of a template or account page does not move: Save is
 there from the first frame and inactive until there is a change, and the title and status come
@@ -297,9 +312,13 @@ menu and asks with `dialog.danger`, so the host mounts `<Dialogs />`.
 
 ### The account form
 
-`useAccount()` and `AccountForm` render one `WA Account`: the plain fields and the Append
-Actions table, with the Append To rule the desk form has (changing a row's doctype blanks its
-four mappings and reloads their options) inside the component, so a host does not write it.
+`useAccount()` and `AccountForm` render one `WA Account`: its photo and number from Meta
+(read-only, at the top once known), the plain fields and Append action. Append action is the doctype
+a new sender's chat is linked to (`append_to`), found by their number or created from four
+mappings: Phone number, Contact name, Message text and Message time. Changing the doctype blanks
+the mappings and loads their options (`controller.setAppendTo(doctype)`), so a host does not
+write that rule. The App field (`app`, "Used by") is set once, when the account is created;
+`:show-app="false"` hides it for a host that sets it through `defaults`.
 
 ```vue
 <script setup lang="ts">
@@ -333,50 +352,40 @@ value as "delete the stored token".
 #### Host settings
 
 A host that creates records for some doctypes itself (CRM its leads and deals, Helpdesk its
-tickets) lists them in its `hooks.py` (see [Managed doctypes](#managed-doctypes)). An append
-action row for such a doctype is then the host's on/off switch rather than a mapping: the app
-does not run it, and the Append Actions table leaves it out, so `controller.managedDoctypes` is
-filtered from both the rows and the Append To choices. The row still saves with the account.
+tickets) lists them in its `hooks.py` (see [Managed doctypes](#managed-doctypes)). Append action
+offers an account only its own app's managed doctypes, not another app's
+(`controller.managedDoctypes`). A host may also set `controller.doc.append_to` from its own control.
 
-The host draws the switch in the `settings` slot (scoped with `doc`), rendered as further fields of
-the Settings section, under Auto Send Read Receipts. The slot adds no margin or gap, so the host
-spaces what it draws there (`mt-4` matches the form's fields).
-`useAppendToggle(controller, row)` is the switch's model: true while the account has a row for
-`row.append_to`, adding `row` when turned on and removing it when turned off. An existing row is
-kept as it is, so turning a setting on never overwrites saved mappings.
-`defaults` sets what a new account starts with, and counts as its clean state. Helpdesk:
+The host draws that control in the `settings` slot (scoped with `doc`), rendered as further
+fields of the Settings section, under Auto Send Read Receipts. The slot adds no margin or gap, so
+the host spaces what it draws there (`mt-4` matches the form's fields). `defaults` sets what a
+new account starts with, and counts as its clean state. Helpdesk:
 
 ```vue
 <script setup lang="ts">
-import { AccountForm, useAccount, useAppendToggle } from "@whatsapp/ui";
+import { computed } from "vue";
+import { AccountForm, useAccount } from "@whatsapp/ui";
 import { Checkbox } from "frappe-ui";
-
-const TICKET_ACTION = { append_to: "HD Ticket", trigger_on: "Incoming" } as const;
 
 const props = defineProps<{ name?: string }>();
 const account = useAccount({
   name: () => props.name,
-  defaults: { append_actions: [{ ...TICKET_ACTION }] },
+  defaults: { app: "helpdesk", append_to: "HD Ticket" },
 });
-const createTickets = useAppendToggle(account, TICKET_ACTION);
+const createTickets = computed({
+  get: () => account.doc.append_to === "HD Ticket",
+  set: (on) => (account.doc.append_to = on ? "HD Ticket" : ""),
+});
 </script>
 
 <template>
-  <AccountForm :controller="account">
+  <AccountForm :controller="account" :show-app="false" :show-append-actions="false">
     <template #settings>
       <Checkbox v-model="createTickets" class="mt-4" label="Create tickets" />
     </template>
   </AccountForm>
 </template>
 ```
-
-Mutually exclusive settings are two toggles behind one control: CRM offers None, Leads or Deals
-as a single choice and switches the two rows together. `:show-append-actions="false"` hides the
-table completely, for a host whose admins should only see its own settings.
-
-`AppendActionsTable` is exported on its own for a host that lays the fields out differently.
-It is `@framework/ui`'s `Grid` with a `Link` for Append To, a `Select` for Trigger On, and a
-`Combobox` per mapping slot fed by `controller.optionsFor(doctype, slot)`.
 
 The plain fields are a `FormLayout` schema (`accountLayout.ts`) rather than hand-drawn markup,
 so the account and template forms render their sections, labels and controls the same way.
@@ -534,9 +543,10 @@ const builder = useFlowBuilder({ name: flowName, canWrite })  // get_flow_for_bu
 
 - **`FlowList`** draws the title, the table, its skeleton, its empty state and a load error with
   Retry. It emits `open(name)` and `new`. With `can-write` it also draws New (solid in the header,
-  subtle in the empty state), Sync (when the controller has an account), and Delete on each Draft
-  row: a second click on Delete confirms, then it calls `delete_flow` and reloads the list. A
-  refusal, such as templates still using the Flow, shows as a toast. Without `can-write` the list
+  subtle in the empty state), Sync (when the controller has an account), and a ⋯ menu on each
+  row with Edit and, on a Draft, Delete: Delete asks with `dialog.danger`, then calls `delete_flow`
+  and reloads the list. A refusal, such as templates still using the Flow, shows in the dialog.
+  Without `can-write` the list
   is read only. The host decides `can-write` from the user's permission; the server checks it again.
   An empty list hides its search, filter and Sync, and offers New and Sync in the empty state.
   With `hide-header`, the title, description and the solid New are left out, for a host that
@@ -651,9 +661,10 @@ import { TemplateSelector } from "@whatsapp/ui";
   as the sent message will be. Unmapped ones stay as `{{1}}`.
 - **`to`** is the recipient: a `WA Profile` name or a phone number. Pass the profile when you
   have one, such as the sender of the conversation's last incoming message. A profile is one
-  contact on one business number, so it is used as is. A phone number is matched only against
-  the default account's profiles, and a new profile is created there when none matches, so with
-  more than one business number it can land on the wrong one. While `to` is empty, Send is
+  contact on one business number, so it is used as is. A phone number goes out on the number
+  the server picks for the conversation; when the app owns several and none is decided yet,
+  pick one with `useMessages().account` (see [Choosing the number](#choosing-the-number)) and
+  pass it to `useTemplates({ account })`. While `to` is empty, Send is
   disabled and the footer says "Add a phone number to send a template."
 - **`#actions`** sits right of the search and the category filter, for a host's own buttons
   such as Create. **`#empty`** replaces the state shown when no template is approved yet; a
@@ -762,7 +773,8 @@ const messages = useMessages({
 // controller (a reactive object):
 // messages, loading, sending, error, serviceWindow, reload, send, react,
 // draft, pendingMedia, pendingType, replyTo, canSend,
-// setDraft, setReplyTo, clearReply, attach, clearAttachment, buildPayload, reset
+// setDraft, setReplyTo, clearReply, attach, clearAttachment, buildPayload, reset,
+// account, accounts, chosenAccount, needsAccount, chooseAccount, clearAccount
 ```
 
 `references` and `to` each accept a plain value, a ref, or a getter. Pass a getter (or a ref)
@@ -812,6 +824,52 @@ errors.
 
 `useMessages()` injects, so it must be called during `setup()`.
 
+#### Choosing the number
+
+The server decides which of the app's numbers a conversation uses (`get_conversation`): the
+one it already runs on, or the app's only number. Only a first message, when the app owns
+several numbers, is the user's choice. Then `needsAccount` is true and `accounts` lists them;
+`chooseAccount(name)` picks one for the next send (`chosenAccount`), and `clearAccount()` takes
+it back. After the first send the server has decided, so `account` holds the number,
+`chosenAccount` is `null` and nothing asks again. Show no number anywhere after that.
+
+An app can mark one of its numbers as the **default** (`WA Account.is_default`, or "Set as
+default" in the accounts list). A first message then starts on it as if chosen:
+`defaultAccount` names it, `chosenAccount` holds it, and `clearAccount()` still shows the cards.
+When `canSetDefault` is true, `AccountChooser` offers "Use this number by default"; bind its
+`set-default` event to `setDefaultAccount(name)`.
+
+A conversation with no messages yet can only start with a template, so show no composer
+until the first message exists: an empty state with a button that opens the template picker
+(see [Sending a template](#sending-a-template)), passing it `messages.account`.
+
+```vue
+<template>
+  <AccountChooser
+    v-if="messages.needsAccount"
+    :accounts="messages.accounts"
+    :recipient-name="lead.name"
+    :default-account="messages.defaultAccount"
+    :can-set-default="messages.canSetDefault"
+    @set-default="messages.setDefaultAccount"
+    @choose="messages.chooseAccount"
+  />
+  <div v-else-if="!messages.messages.length && messages.account">
+    <Button label="Send Template" @click="showTemplates = true" />
+  </div>
+  <template v-else>
+    <MessageList :messages="messages.messages" />
+    <MessageInput v-bind="messages" />
+  </template>
+</template>
+```
+
+`AccountChooser` is a grid of cards, each a button with the number's photo (or initial), name
+and phone number, at most 28rem wide and centred. It draws no side padding: give it the gutter
+of the conversation around it. Its labels are English-defaulted props. The way back to the
+chooser is the host's: a ghost back button beside its own conversation header, shown while
+`chosenAccount` is set, calling `clearAccount()`.
+
 ### `useTemplates`
 
 ```ts
@@ -820,6 +878,7 @@ const templates = useTemplates({
   referenceDocname, // optional: the document a sent template attaches to and fills from
   to, // optional: default recipient for sendTemplate()
   filters, // optional: frappe.get_all filters that narrow the offering
+  account, // optional: the number to send from, such as useMessages().account
 });
 
 // controller (a reactive object):
@@ -833,19 +892,37 @@ the new message's docname or `null`; `createTemplate(fields, accountName)` creat
 `WA Template` and pushes it to Meta, then refreshes the list (a new template is not
 sendable until Meta approves it, so it will not appear yet).
 
-### Sender name is a prop, not a field
+### Who wrote a message
 
-Nothing on the wire says who sent a message beyond its `direction`. Who that *is* is one
-string for the whole conversation, so it is a prop:
+One conversation can hold several writers: a deal's thread also shows the messages of the lead
+it came from, and a second contact can write from another number. So each incoming message
+names its own writer, from its WA Profile (`to`): `sender_name` (the name the contact set in
+WhatsApp, `""` when WhatsApp sent none) and `sender_phone`.
 
-- `Incoming` → `senderName` (default `"Contact"`) — the contact you are talking to.
-- `Outgoing` → `youLabel` (default `"You"`).
+`MessageList` names the writer over the first incoming message of each **run**. A run ends at
+another writer, an outgoing message or a day separator. A reply's quote names the writer of
+the message it quotes. The name is the first one set of:
 
-That one rule covers every place a name appears: the reply quote's header, the reaction
-tooltip (`reactedByLabel`), and the input's reply preview. `MessageList`, `MessageBubble` and
-`MessageInput` all take both props, and all three prefix the quoted name with `replyingToLabel`
-(default `"Replying to"`). There is no `from_name` field and no reactor name on a
-reaction — see [Design decisions](#design-decisions).
+- `getSenderName(message)`: the host's name for the writer, such as the contact whose number
+  wrote (CRM). Return `""` to fall through.
+- `sender_name`, then `sender_phone`.
+- `senderName` (default `"Contact"`).
+
+`Outgoing` → `youLabel` (default `"You"`). The `sender` slot (`{ message, label }`) replaces the
+plain name, for example with a hover card:
+
+```vue
+<MessageList v-bind="messages" :get-sender-name="contactName">
+  <template #sender="{ message, label }">
+    <PersonCard :phone="message.sender_phone">{{ label }}</PersonCard>
+  </template>
+</MessageList>
+```
+
+`MessageInput` takes the same `getSenderName` and names its reply preview the same way. A host
+that passes only `senderName` now sees it only as the last fallback. The reaction tooltip
+(`reactedByLabel`) still uses `senderName`. All three components prefix a quoted name with `replyingToLabel` (default
+`"Replying to"`).
 
 ### Realtime
 
@@ -1039,18 +1116,17 @@ exactly as they were.
 
 ### Managed doctypes
 
-A host that creates records from incoming messages itself, rather than through an append
-action's field mapping, declares those doctypes:
+A host that creates records from incoming messages itself, rather than through Append action's
+field mapping, declares those doctypes:
 
 ```python
 whatsapp_managed_doctypes = ["CRM Lead", "CRM Deal"]
 ```
 
-`process_append_actions` skips rows for these doctypes and still runs the account's other rows,
-so a host's switch never turns another app's append actions off. The host then sets the
-message's reference itself (in a `WA Message` `validate` or `before_insert` doc event) when its
-row is present; a message it leaves unfiled stays unfiled by its rows, while other apps' rows
-still apply. `get_managed_append_doctypes` returns the list to the account form.
+`process_append_to` skips an account whose `append_to` is one of these doctypes. The host then
+sets the message's reference itself (in a `WA Message` `validate` or `before_insert` doc event)
+when the account's `append_to` is its doctype. `get_managed_append_doctypes` returns the list
+to the account form.
 
 ## Conventions
 
@@ -1089,7 +1165,9 @@ better as arguments.
 doctype/docname, so across a whole fetch it resolves to *one string* — and the rule it feeds
 (outgoing → "You", incoming → the contact) is presentation the client can already decide
 from `direction`. A hook would have bought indirection to compute a known constant. It's the
-`senderName` prop now, and `from_name`/`reply_to_from` are gone from the wire.
+`senderName` prop now, and `from_name`/`reply_to_from` are gone from the wire. The later
+`sender_name`/`sender_phone` are not that field back: they come from each message's own WA
+Profile, not from the reference, and differ within one conversation.
 
 The Deal→Lead union became the `references` argument. A host decides what a conversation
 spans; the endpoint checks `has_permission("read")` on every pair it's handed. That's
@@ -1122,22 +1200,24 @@ blanket rule is what kept this package fetch-free for longer than it should have
   layout-neutral; the host owns the element that scrolls. Where a host puts several kinds of
   activity in one feed, scroll behaviour belongs to that feed rather than to WhatsApp — see
   [CONTEXT.md](CONTEXT.md#design-decisions).
-- **No avatars.** `MessageList` has an `avatar` slot that renders nothing, and reserves no
-  width, unless a host fills it: this package knows a **sender name**, not a contact record.
-- **No message grouping.** Consecutive messages are not merged; the only structure the list
-  imposes is a **day separator**.
+- **No avatars.** `MessageList` has an `avatar` slot (`{ message, startsRun }`) that renders
+  nothing, and reserves no width, unless a host fills it: this package knows a writer's name
+  and number, not a contact record.
+- **No message grouping.** Consecutive messages are not merged; the list draws a **day
+  separator** and the writer's name over each run, nothing more.
 
 ## Types
 
 From `@whatsapp/ui` (or the `./Messages` subpath): `WhatsAppMessage`, `WhatsAppTemplate`,
 `WhatsAppReaction`, `WhatsAppTemplateButton`, `WhatsAppDirection`, `WhatsAppStatus`,
 `WhatsAppContentType`, `MediaFile`, `MessageReference`, `SendMessagePayload`, `ReactPayload`,
-`WhatsAppFlowAnswer`, `WhatsAppFlowStatus`, `FlowAnswersProps`,
+`WhatsAppFlowAnswer`, `WhatsAppFlowStatus`, `FlowAnswersProps`, `WhatsAppAccountOption`,
+`AccountChooserProps`,
 `UseMessagesOptions`, `MessagesController`, `UseTemplatesOptions`, `TemplatesController`,
 `SendTemplateOverrides`, `MessageListProps`, `MessageBubbleProps`, `MessageInputProps`,
 `TemplateContentProps`, `TemplateButtonsProps`.
 
-From `./Account`: `WhatsAppAccount`, `AppendAction`, `AccountController`, `UseAccountOptions`,
+From `./Account`: `WhatsAppAccount`, `AccountController`, `UseAccountOptions`,
 `AccountFormProps`. From `./Template`: `WhatsAppTemplateDoc`, `TemplateVariableRow`,
 `TemplateButtonRow`, `TemplateController`, `TemplateIndicator`, `UseTemplateOptions`,
 `TemplateFormProps`, `TemplatePreviewProps`, `TemplateBodyEditorProps`, `FlowButtonEditorProps`,
